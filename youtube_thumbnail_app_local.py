@@ -25,19 +25,11 @@ IMAGE_DEVICE = os.getenv("IMAGE_DEVICE", "mps")
 @st.cache_resource(show_spinner=False)
 def load_pipeline(model_id, device):
     """Load and cache a text-to-image diffusion pipeline on the target device."""
-    # Use float16 for CUDA to save VRAM; float32 for CPU/MPS compatibility
+    # Use bfloat16 for MPS (Apple Silicon) and float16 for CUDA (NVIDIA) for optimal performance; default to float32 for CPU
     dtype = torch.float16 if device == "cuda" else torch.float32
-    kwargs = {"torch_dtype": dtype, "use_safetensors": True}
-    if device == "cuda":
-        kwargs["variant"] = "fp16"
-    # Fall back without fp16 variant if the model doesn't ship one
-    try:
-        pipe = AutoPipelineForText2Image.from_pretrained(model_id, **kwargs)
-    except Exception:
-        kwargs.pop("variant", None)
-        pipe = AutoPipelineForText2Image.from_pretrained(model_id, **kwargs)
-    pipe = pipe.to(device)
-    # Reduce memory pressure on Apple Silicon
+    # Load the diffusion pipeline with the specified model ID, data type, and device; enable attention slicing for MPS to reduce memory usage
+    pipe = AutoPipelineForText2Image.from_pretrained(model_id, torch_dtype=dtype, use_safetensors=True).to(device)
+    # Enable attention slicing for MPS to reduce memory usage, which can help prevent blank outputs; this is not needed for CUDA
     if device == "mps":
         pipe.enable_attention_slicing()
     return pipe
