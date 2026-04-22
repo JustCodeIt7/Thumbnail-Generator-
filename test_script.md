@@ -1,373 +1,164 @@
-# 🎬 YouTube Video Transcript: AI YouTube Thumbnail Generator with LangGraph + OpenAI
+# youtube\_thumbnail\_app-2026-04-05\_12-03-06-raw
 
----
+[00:00:00] 
 
-**[INTRO — 0:00]**
 
-Hey, what's up everyone — welcome back to the channel. So today we're building something that I think is genuinely useful if you make YouTube content, or honestly if you're just learning how to combine LLMs with agentic pipelines.
+## AI Thumbnail App Demo
 
-We're going to build an **AI-powered YouTube Thumbnail Generator** — and I don't just mean "ask ChatGPT to describe a thumbnail." I mean a full end-to-end app that takes a video transcript, reasons about what thumbnails would actually get clicks, and then _generates the images_ — all inside a clean Streamlit web UI.
+**James:** Hello and welcome back to Just Code It. Today we're gonna be creating a Streamlet app that takes in a transcript and creates thumbnails using AI models. Specifically, we're using a Ollama for the text, creating the prompt to create the image, and then using OpenAI to create the actual image. Over on the right side is the finished app.
 
-Here's what we're using:
+Let's just do an example. We're just gonna take this sample transcript and press generate. It's gonna generate two thumbnails. The first thing the app does is takes the transcript and uses the text model to create prompts. So it's gonna create two prompts for each thumbnail.
 
-- **LangGraph** to orchestrate a two-node AI pipeline
-- **LangChain + OpenAI** for structured concept generation
-- **OpenAI's image generation API** to render the actual thumbnails
-- And **Streamlit** to wrap it all in a usable interface
+Then it's gonna pass those prompts onto the image model to actually generate the thumbnail. It takes a bit of time to run because it's using a image [00:01:00] generation model. Those typically take a lot longer to run than just text transcription or text generation models. 
 
-By the end of this video, you'll have a working app and a solid understanding of how to structure multi-step LLM workflows using LangGraph. Let's get into it.
 
----
+## Speed Costs Setup Tips
 
-**[OVERVIEW — 1:10]**
+**James:** If you wanna run it faster, I would suggest actually just doing one thumbnail and also the image. And also the image model does cost money, so just keep that in mind. It uses the environment variable. OpenAI API key from your NV file loads that in as your OpenAI API Key to then use the image GPT image model 1.5.
 
-Before we touch any code, let me show you what the app actually does at a high level, because it'll make the code a lot easier to follow.
+But it's taking a while to run.
 
-The flow is simple — three steps:
+I ended up going back and just running it with a single thumbnail just to make it run a bit faster. Once it runs, you'll see this right here, which gives you the actual prompt that it passes to the image generation model. I added this because it can be nice to grab this and throw it in catchy BT or Gemini to [00:02:00] get more images, but I'm using this just to illustrate that.
 
-1. You paste a YouTube transcript into the UI and choose how many thumbnails you want.
-2. A language model reads that transcript and generates structured thumbnail _concepts_ — things like a punchy headline, a visual scene description, a style direction, and a full image generation prompt.
-3. Those concepts get passed to an image model, which renders each one as a real 16:9 PNG you can download.
+Then it gives us the image that it generated or the thumbnail right there. And a download button to actually download the image. 
 
-The magic here is that steps two and three are wired together using **LangGraph** — a framework for building stateful, multi-step AI agent pipelines. Think of it like a directed graph where each node is an AI task and the state flows between them automatically.
 
-Alright, let's walk through the code.
+## Model Options Future Plans
 
----
+**James:** You can change the text model. This is a Ollama text model, so if you have a Ollama, you can use any text model that you want to create the prompts. This text model right here creates this prompt, and then 
 
-**[DATA MODELS — 2:30]**
+You can also use a different GPT image model if you want to, but it just has to be an OpenAI image model. Another thing that you could do is change this to Nana Banana. I might actually do a follow-up video to this, changing this to Nana Banana,
 
-Let's start at the top of the file, with the data models.
+please comment down below and,let me know if you want me to do this Same thing with any other models. I'm also planning on doing the same app, but With local [00:03:00] only models. So let me know down below if you're interested in that. Also, if you do enjoy this video, please and subscribe.
 
-```python
-TRANSCRIPT_LIMIT = 12000
-```
+It really does help out the channel, but let's actually jump into coding this app.
 
-First thing we do is cap the transcript at 12,000 characters. This is just a practical safeguard to avoid blowing through your token limit on the LLM call. Most transcripts will be way under this, but it's good defensive programming.
 
-Next we define our Pydantic models:
+## Build Streamlit UI First
 
-```python
-class ThumbnailIdea(BaseModel):
-    headline: str = Field(description="Short overlay text, 2-5 words")
-    hook: str = Field(description="Why this thumbnail is clickable")
-    visual: str = Field(description="Main visual scene or composition")
-    style: str = Field(description="Art direction and color mood")
-    prompt: str = Field(description="Detailed image prompt for the thumbnail")
-```
+**James:** To start out with this app, we're actually gonna scroll all the way to the bottom to this main method and paste in this,but this actually generates all of the UI components and we wanna do that first so we can actually see some of this important information. Let's.
 
-So `ThumbnailIdea` represents a single thumbnail concept. Each field maps to a specific dimension of what makes a good thumbnail — the **headline** is that big bold text you see in the thumbnail, the **hook** is the psychological reason someone would click it, the **visual** describes the imagery, the **style** describes the color mood and artistic direction, and the **prompt** is a full image generation prompt we can feed directly to DALL-E or `gpt-image-1`.
+Move this over a bit. Make this a bit smaller. We wanna see more of the actual code zoom in a bit.
 
-```python
-class ThumbnailPlan(BaseModel):
-    ideas: List[ThumbnailIdea] = Field(description="List of unique thumbnail concepts")
-```
+What the main method does, it first sets up a page config, and then the title for the page, as well as this caption right below. Then it creates the sidebar the input number for how many thumbnails to generate. You can set a value. I have the default value to one for this example, but you can set it to anything and the max [00:04:00] value is six.
 
-`ThumbnailPlan` just wraps a list of those ideas. This is the top-level object we ask the LLM to return.
+Then you can do this text input, which grabs the text model from the environment variable. If it's there, if it's not there, it's then gonna grab. So we're gonna pass it in a default alama model or if you have in your environment variables text model, it will grab that same for image model, it will use GBT image 1.5.
 
-Why Pydantic? Because we're using LangChain's **structured output** feature — we literally tell the model "return a JSON object that matches this schema," and LangChain handles the parsing and validation. No regex hacks, no fragile string parsing.
+As the default or use a image model from your environment variables. Finally, we're just gonna add some markdown. That is the sidebar. 
 
-Then we have our state object:
 
-```python
-class AppState(TypedDict):
-    transcript: str
-    count: int
-    ideas: list
-    images: list
-```
+## Button Results Layout
 
-`AppState` is a TypedDict — this is LangGraph's way of defining what data flows through the pipeline. It carries the transcript and count in, accumulates ideas after the planning node, and then accumulates the rendered images after the render node. Every node reads from and writes back to this shared state.
+**James:** Then we're gonna go to the transcript area. That's this text area right here, height of one eight or two 80, and then the placeholder is the placeholder within the text field.
 
----
+Moving down a bit more, we're gonna look at the generate button, that's this button right here, and define it as the generate. And once the generate is clicked. [00:05:00] So if generate is clicked, we then build the graph, which we haven't created yet. Show a progress bar, which just shows a spinner. Then grab the graph and invoke it.
 
-**[MODEL INITIALIZATION — 5:00]**
+Which produces the outcomes, or this runs the whole graph that we created. then, after that, we just show another progress done and create a subheader comments.
 
-```python
-def get_text_model() -> ChatOpenAI:
-    return ChatOpenAI(
-        model=os.getenv("TEXT_MODEL", "gpt-4.1-mini"),
-        temperature=0.9,
-    )
-```
+Moving down though, we have this subheader and then we iterate over each image and the results, so we grab the results, iterate over each image. Then within each image we create an expander and write the prompt that's shown.
 
-`get_text_model` returns a LangChain `ChatOpenAI` instance. We default to `gpt-4.1-mini`, but you can override it with an environment variable. The temperature is set to `0.9` — intentionally high, because we _want_ creative, diverse output here. If you set this to something like `0.2`, all your thumbnails would feel the same.
+After that, we then iterate over the images again and actually display the thumbnail. We're gonna create a two columns. So if we had two set for the number of thumbnails, we will see the images right by each other, but [00:06:00] because there's only one, it just shows up as half the page.
 
-```python
-def get_image_client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-```
+But we're gonna iterate over each image, grab the image bites. And display them using St image. Give it the image bites and then the caption width is gonna be content, and the download button is gonna go right under that. And that's the download button where we're gonna download the image bites, and then it's gonna be saved as thumbnail index and then PNG.
 
-For image generation, we're using the raw `openai` Python client rather than LangChain, because LangChain doesn't wrap the images API. We just grab the API key from the environment.
-
----
-
-**[NODE 1: PLAN — 6:00]**
-
-Now let's look at the first LangGraph node — the planning step.
+Giving it the type PNG, and it's gonna be stretch. So here you can see the button stretches across the whole column. That is it though, for the main method. Now we can go back up to the top Start going through how to actually code up all the rest of this app. 
 
-```python
-def plan_thumbnails(state: AppState):
-    planner = get_text_model().with_structured_output(ThumbnailPlan, method="json_schema")
-    transcript = state["transcript"][:TRANSCRIPT_LIMIT]
-```
-
-We take the text model and call `.with_structured_output(ThumbnailPlan, method="json_schema")`. This is a LangChain method that forces the model to return output matching our Pydantic schema using OpenAI's native JSON schema mode. The result is automatically deserialized into a `ThumbnailPlan` object — no extra parsing needed.
-
-Then we write the prompt:
-
-```python
-    prompt = f"""
-    You design highly clickable YouTube thumbnails.
-
-    Create EXACTLY {state["count"]} unique thumbnail concepts from the transcript below.
-    Each idea must feel visually different from the others.
-
-    Rules:
-    - Optimize for YouTube CTR.
-    - Use short, punchy overlay text.
-    - Prefer one dominant subject and one clear visual story.
-    - Avoid generic stock-photo vibes.
-    - Make each idea distinct in angle, framing, and visual metaphor.
-    - The final image should be landscape 16:9.
-
-    Transcript:
-    {transcript}
-    """.strip()
-```
-
-Notice we inject the exact count into the prompt — "Create EXACTLY {count} unique thumbnail concepts." We also give it strong constraints: punchy text, one dominant subject, no stock-photo vibes, and diversity between ideas. This kind of structured prompt engineering is what separates decent AI output from genuinely useful output.
-
-```python
-    result = planner.invoke(prompt)
-    ideas = [i.model_dump() for i in result.ideas[:state["count"]]]
-    return {"ideas": ideas}
-```
-
-We invoke the planner, slice the results to enforce the count — just in case the model returned extras — and convert each `ThumbnailIdea` to a plain dictionary using `.model_dump()`. That's important because LangGraph state needs to be JSON-serializable. We return the ideas dict, and LangGraph merges it into the shared `AppState`.
 
----
+## Schemas Graph State
 
-**[NODE 2: RENDER — 8:30]**
+**James:** Now that we have the UI design, let's start out at the top where we do our transcript limit. This is just the total number of tokens or total [00:07:00] length of the transcript that we're gonna take in.
 
-The second node takes those planned concepts and turns them into actual images.
+So if it's longer than this, we're just gonna cut off the end. This is just to make sure If you have a really long transcript, you don't run out of context window Then we're gonna define a structured output schema for a single thumbnail concept. How we do this is we're gonna first create these fields. Then we're gonna define a class called thumbnail ideas, which inherits base from pedantic. And what this does is it is a structured output schema for a single thumbnail concept where we have headline the hook for the thumbnail.
 
-```python
-def render_thumbnails(state: AppState):
-    client = get_image_client()
-    outputs = []
-    used_heads = []
-```
+A dec, a description of the visualization, the style of the thumbnail, and then the full prompt for each thumbnail. Also add the description so the AI model knows what each one of these is, so it uses this description to then generate the text for the headline. So for instance, we [00:08:00] use the description, short overlay text.
 
-We initialize the OpenAI client, an empty list to accumulate outputs, and a `used_heads` list — this is a neat trick for keeping the generated images visually distinct from each other.
+Two to five words as the prompt for what goes here in the LLM. We'll explain that more further down in this code, but that's what the thumbnail idea class does.
 
-```python
-    for idx, idea in enumerate(state["ideas"], start=1):
-        diversity_note = "Previous headlines to avoid repeating: " + ", ".join(used_heads) if used_heads else ""
-```
+Then we have another class called Thumbnail Plan.
 
-For every idea, we build a `diversity_note` string listing all previously used headlines. We inject this into the image prompt so the model knows not to repeat visual patterns. It's a simple but effective technique for batch diversity.
+What the thumbnail plan is a list of thumbnail ideas. So here we have a list of unique thumbnail concepts as the description, and it's a field. Moving further down, we have another class called App State. This is for LangGraph, where we're gonna be using the app state.
 
-```python
-        img_prompt = f"""
-            Create a polished, bold YouTube thumbnail in 16:9.
-
-            Headline text in image: {idea["headline"]}
-            Click hook: {idea["hook"]}
-            Main visual: {idea["visual"]}
-            Style: {idea["style"]}
-            Additional direction: {idea["prompt"]}
+I forgot to mention this previously, but we're using LangChain and LangGraph as the agent or workflow or agent framework. And as you've probably know, LangGraph uses graph states in order to keep track of all the information [00:09:00] going from node to node.
 
-            Constraints:
-            - One strong focal point
-            - Large readable text
-            - High contrast and dramatic composition
-            - Minimal clutter
-            - No watermark
-            - Distinct from the other thumbnails in this batch
-            - Clean professional thumbnail design
-            {diversity_note}
-        """.strip()
-```
-
-The image prompt is structured and detailed. We're feeding in all five fields from our `ThumbnailIdea` plus hard constraints like "high contrast," "no watermark," "minimal clutter." The more specific your image prompt, the better the result — vague prompts produce vague images.
-
-```python
-        res = client.images.generate(
-            model=os.getenv("IMAGE_MODEL", "gpt-image-1.5"),
-            prompt=img_prompt,
-            size="1536x1024",
-            quality=os.getenv("IMAGE_QUALITY", "medium"),
-            output_format="png",
-        )
-```
-
-We call `client.images.generate` with `1536x1024` — that's a 16:9 landscape ratio, perfect for thumbnails. We request PNG output and default to `medium` quality, which balances speed and cost. You can bump this to `high` if you want production-quality images.
-
-```python
-        outputs.append({
-            "index": idx,
-            "headline": idea["headline"],
-            "hook": idea["hook"],
-            "visual": idea["visual"],
-            "prompt": img_prompt,
-            "b64": res.data[0].b64_json,
-        })
-        used_heads.append(idea["headline"])
-    return {"images": outputs}
-```
-
-We append all the metadata plus the raw base64 PNG to our outputs list, then track the headline for diversity purposes on the next iteration. At the end, we return the images dict back into the pipeline state.
-
----
-
-**[LANGGRAPH PIPELINE — 11:15]**
-
-Now let's wire it all together.
-
-```python
-def build_graph():
-    graph = StateGraph(AppState)
-    graph.add_node("plan", plan_thumbnails)
-    graph.add_node("render", render_thumbnails)
-    graph.set_entry_point("plan")
-    graph.add_edge("plan", "render")
-    graph.add_edge("render", END)
-    return graph.compile()
-```
-
-This is LangGraph in its simplest form. We create a `StateGraph` typed to our `AppState`, register two nodes — `plan` and `render` — set the entry point to `plan`, define a linear edge from `plan` to `render` and from `render` to `END`, and then compile it.
-
-The compiled graph is a callable object. When you invoke it with an initial state, it runs through the nodes in order, passing the accumulated state between them automatically.
-
-In a more complex app, you'd add conditional edges, loops, or parallel branches. But for this use case — plan, then render — a simple linear graph is exactly right. Don't over-engineer your agent topology.
-
----
-
-**[STREAMLIT UI — 12:30]**
-
-The UI is built with Streamlit, which is fantastic for AI prototypes because you write pure Python and get a web app with almost no boilerplate.
-
-```python
-st.set_page_config(page_title="AI Thumbnail Generator", page_icon="🎬", layout="wide")
-st.title("🎬 AI YouTube Thumbnail Generator")
-st.caption("Paste a transcript, choose a count, and generate unique thumbnail concepts + images.")
-```
-
-Standard Streamlit page config. Wide layout is important here because we're displaying 16:9 images — you want as much horizontal space as possible.
-
-```python
-with st.sidebar:
-    count = st.number_input("How many thumbnails?", min_value=1, max_value=6, value=1, step=1)
-    st.text_input("Text model", value=os.getenv("TEXT_MODEL", "gpt-4.1-mini"))
-    st.text_input("Image model", value=os.getenv("IMAGE_MODEL", "gpt-image-1.5"))
-    st.markdown("Set `OPENAI_API_KEY` before running the app.")
-```
+So this graph state has to start with. This graph state is extremely important and it contains everything we need for our lane graph. So we have our transcript, our count, which is the number of thumbnails. Then the ideas, which is the list of thumbnail concepts, and then the images, which is the list of images that the AI model generates, Next up we're gonna do get text model, which returns a chat o Ollama. 
 
-The sidebar holds the configuration inputs. We cap the count at 6 — mostly a cost guardrail, since each image generation call costs real money. The model fields are read-only displays of the current environment config — a nice way to surface what's running without making the UI editable.
 
-```python
-transcript = st.text_area(
-    "YouTube video transcript",
-    height=280,
-    placeholder="Paste the full transcript here...",
-)
-generate = st.button("Generate thumbnails", type="primary", width="stretch")
-```
+## Text Image Clients
 
-The main body has a large text area for the transcript and a big primary button to kick off generation.
+**James:** If you wanna use open AI's model, you can change this with chat OpenAI and then just switch up this a bit. But for now, we're just gonna do chat A Ollama. the model is gonna be Gemini four, which is actually a brand new model.
 
-```python
-if generate:
-    graph = build_graph()
-    progress = st.progress(0, text="Planning thumbnail concepts...")
-    result = graph.invoke({
-        "transcript": transcript.strip(),
-        "count": int(count),
-        "ideas": [],
-        "images": [],
-    })
-    progress.progress(100, text="Done")
-```
+And then the 2 billion parameter one, the temperature's gonna be high because we want it to be creative with the thumbnail prompts. Then the base URL is gonna be an environment variable or a local host, 1 1 4, 3 4, which is the [00:10:00] default for a LLama.
 
-When the button is clicked, we build the graph, show a progress bar, and invoke the pipeline with the initial state. The `graph.invoke` call blocks until both nodes have completed — so you'll see the spinner while the LLM does its work and while images are being generated.
+Next we have get image client, which is the image generation model. Here, we're grabbing OpenAI, getting our OpenAI. After creating the get text model, we're gonna do the get image client, which is the OpenAI client for generating images. then we're gonna return the OpenAI and pass it the API key.
 
-One thing to note: we initialize `ideas` and `images` as empty lists in the starting state. LangGraph will merge the return values from each node into this state as the graph executes, so by the time `invoke` returns, `result["images"]` will have all the generated thumbnails.
+That's it for that method.
 
-```python
-    st.subheader("Concepts")
-    for item in result["images"]:
-        with st.expander(f"#{item['index']} — {item['headline']}", expanded=False):
-            st.write(f"**Hook:** {item['hook']}")
-            st.write(f"**Visual:** {item['visual']}")
-            st.code(item["prompt"], language="text")
-```
+Moving down to the model, initial model initialization. We have the get text model, which gets the chat a Ollama. You can switch this out with chat OpenAI if you want to, and just change out the text model name. We're gonna create this with a high temperature because we want it to be creative with generating these prompts for the image model.
 
-We display each concept in a collapsible expander showing the hook, visual description, and the full image prompt. This is useful for debugging and for understanding _why_ the model made the choices it did.
+Then we're gonna create the image model, which is OpenAI and pass it the OpenAI API key. 
 
-```python
-    st.subheader("Generated thumbnails")
-    cols = st.columns(2)
-    for i, item in enumerate(result["images"]):
-        img_bytes = base64.b64decode(item["b64"])
-        with cols[i % 2]:
-            st.image(img_bytes, caption=item["headline"], width="content")
-            st.download_button(
-                label=f"Download #{item['index']}",
-                data=img_bytes,
-                file_name=f"thumbnail_{item['index']}.png",
-                mime="image/png",
-                width="stretch",
-            )
-```
 
-Finally, the generated images are laid out in a 2-column grid. We decode the base64 string back into raw bytes, display it with `st.image`, and add a download button right below each thumbnail. The `i % 2` trick cycles through the two columns evenly, no matter how many images we have.
+## Plan Thumbnail Prompts
 
----
+**James:** [00:11:00] Moving down a bit more, we have this next method, which is plan thumbnails.
 
-**[SETUP & RUNNING — 16:00]**
+After initializing, the AI models we're then gonna go down and start creating these graph nodes. The first one is planned thumbnails. This actually creates the thumbnail ideas. What we're doing up here is we're gonna create a planner and set it equal to get text model, which is the text model with structured output.
 
-To run this yourself, you need a few things set up. First, install the dependencies:
+So we're gonna create a structured output and pass it the thumbnail plan, which is that output schema that we created above JSON output schema. Then we're gonna grab the transcript from the state and limit it to the transcript limit, After that, we're gonna define our prompt, which is just gonna be some general prompt information for the how to create the thumbnail idea. We're gonna pass it, the transcript, and we're also, gonna pass it the state dot [00:12:00] count, so the number of unique thumbnails it needs to generate. After that, we're gonna do planner dot invoke the prompt, which will generate results from the text model.
 
-```bash
-pip install streamlit langgraph langchain-openai openai pydantic rich python-dotenv
-```
+Then we're gonna iterate over each of the ideas then we're gonna set ideas, which is a list of ideas set equal to all of the ideas within the state dot count.
 
-Then create a `.env` file in the same directory:
+After we get the results, we're gonna iterate over it and grab all the ideas and pass them back and add them to the state where we're gonna do the ideas set to ideas within the state graph. 
 
-```
-OPENAI_API_KEY=sk-...
-TEXT_MODEL=gpt-4.1-mini
-IMAGE_MODEL=gpt-image-1
-IMAGE_QUALITY=medium
-```
 
-And run the app with:
+## Render Images Node
 
-```bash
-streamlit run app.py
-```
+**James:** moving down a bit more, we're going to create another graph node, which is render thumbnails. What this does is actually generates the thumbnail image given the plan here, we're grabbing that image client. Setting outputs equal to an empty list, used [00:13:00] headlines equal to an empty list.
 
-That's it. Paste in a transcript, hit the button, and watch your thumbnails generate.
+And then what we're gonna do is iterate over enumerate over the state ideas, which we defined up here. So that's each one of those ideas. And if you remember, the ideas are those thumbnail plans. And for each one of those thumbnail plans, we're gonna do.
 
-A quick note on cost — image generation with `gpt-image-1` at medium quality costs around $0.04 to $0.07 per image depending on resolution and quality settings. So generating 4 thumbnails will run you somewhere in the $0.20 to $0.30 range. Not bad for a full production-quality thumbnail set.
+As we iterate over these ideas, we're gonna do this note just to make sure that we don't reuse the headlines, and then we're gonna create our image prompt. And this is the prompt where we're gonna give it the headline, which is the idea, visual and idea style with the final one as the idea prompt.
 
----
+Then at the end, we're gonna just tell it. Don't use these previous headlines and give it all the previous headlines. Finally, after we get done creating the image prompt, we're then gonna do client, which is the image client, so OpenAI. Then we're gonna do images and generate, [00:14:00] pass it in the model, which is this model right here.
 
-**[WRAP UP — 17:15]**
+And then the image prompt, which is what we just created. Pass it in the landscape or the size and then the image quality set to medium, it's actually sent this to low. I think that should probably be a setting because we want this to run fast. So let's set this to low and then output format set to p and g.
 
-Alright, let's recap what we built.
+I hope low is actually a,setting for that. Let's see.
 
-We created a two-node **LangGraph** pipeline — a **plan** node that uses a language model with structured output to generate detailed thumbnail concepts from a transcript, and a **render** node that takes those concepts and generates real images using OpenAI's image API.
+Quality low. Cool. So set it to low if you want it to run a bit faster. Then we're gonna do outputs and append the outputs, which is gonna be index, which is the index of what image it's on. So it's gonna start at zero, go to one. I think I actually starts at one. So index will start at one, and then the headline.
 
-We used **Pydantic** to enforce a strict output schema on the LLM, which makes the data reliable and easy to work with downstream. We used **LangGraph's AppState** to cleanly thread data through the pipeline. And we wrapped the whole thing in a **Streamlit** UI with a sidebar, progress indicator, expandable concept cards, a responsive image grid, and one-click downloads.
+Will be the index headline and all this information and it's appended to the outputs. After [00:15:00] that, we then update the used headlines for the next image, and finally we return the images, which is the outputs. So we return the list of images, which kind of has all the information for the images, but what we really use within this is this data for the image.
 
-The patterns here — typed state, structured outputs, multi-step graph pipelines — are the same ones you'd use to build much more complex agents. Once you understand how LangGraph flows work, you can add loops, human-in-the-loop steps, conditional branching, parallel execution — the whole thing scales up nicely.
 
-If you found this useful, drop a like and subscribe — I post new AI engineering tutorials every week. The full source code is linked in the description. Leave a comment if you have questions or if you build something cool with this.
+## Wire LangGraph Workflow
 
-Thanks for watching, and I'll see you in the next one. ✌️
+**James:** Next up we're gonna be creating our LangGraph graph. This graph is not gonna be super complex, but the graph is gonna create a state graph and use that. The graph is gonna start out with a state graph, like always and inherent from the app state, which is what we defined up at the top. Then we're gonna add a node called plan, which is gonna be the planned thumbnails, and add another node called render, which is gonna be the render thumbnails.
 
----
+The two methods we just did. Then we're gonna set an entry point, which is plan, starting at plan. [00:16:00] And then we're gonna add a edge from plan to render and then render to end. Finally, we're gonna compile that graph and return it. Moving down, we then hit the main method, which we went over previously.
 
-_[END SCREEN — 18:00]_
+But like I said, it has all the other information. The only big one is we build this graph and then we invoke with all the other information and let's test out to make sure this actually works.
+
+
+## Test Run Two Thumbnails
+
+**James:** Let's copy that and paste it in here, and then process it.
+
+Make this bigger like we did previously.
+
+Okay, look at that. It actually created a thumbnail. And then let's try actually creating two thumbnails. Let's increase this to 30,000. And then let's create two thumbnails and generate.
+
+Now it's gonna create two prompts using the transcript. And using those two different [00:17:00] prompts, it's then gonna create two different thumbnails using the plan thumbnail to create the prompts and then the render thumbnails to actually generate the thumbnails for each one of the plans.
+
+It's gonna take a while for it to run, but there it runs and we have the image number one. And you can click download, which downloads it. 
+
+
+## Bugs Wrap Up Next Steps
+
+**James:** one of the errors or one of the bugs, with it. is if you click download, it resets. I guess I could fix that.
+
+Let me know if you have any questions on how to create this app. I am going to also expand this app to use only local models, so a local image generation model as well as a Ollama to create the image. I'm also going to probably create another one of these videos where I expand this app into using.
+
+A Ollama for the text model again, but then for the image model, I'm gonna use a local [00:18:00] model that you can run on A GPU to generate the image. It's probably not gonna be as good as GPT image or Geminis image, whatever. But it could be good for, prototyping your ideas and running it locally so you don't waste all this money.
+
+And then actually. When you deploy it, you can switch it to GPT image or something like that. But let me know if you have any questions down below. I'll see you next time.
+

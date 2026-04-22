@@ -53,6 +53,27 @@ def render_expander():
 
 def main():
     """Main Streamlit app function to orchestrate the thumbnail generation workflow."""
+    st.set_page_config(page_title="Local Thumbnail Generator", page_icon="🎬", layout="wide")
+    st.title("🎬 Local YouTube Thumbnail Generator")
+    st.caption("Plan with Ollama, render with a local diffusion model, then add readable headline text in-app.")
+
+    # Sidebar: configuration controls (read-only display of active models)
+    count = render_expander()
+    # Main input area for the video transcript
+    transcript = st.text_area(
+        "YouTube video transcript",
+        height=280,
+        placeholder="Paste the full transcript here...",
+    )
+
+    ######################### Generation Workflow ##################################
+    # Validate input and trigger thumbnail generation when the button is clicked
+    if st.button("Generate thumbnails", type="primary", width="stretch"):
+        # Validate that a transcript has been provided before proceeding
+        if not transcript.strip():
+            st.error("Please paste a transcript first.")
+        else:
+            generate_thumbnails(transcript, count)
 
 
 if __name__ == "__main__":
