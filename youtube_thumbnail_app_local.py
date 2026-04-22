@@ -225,7 +225,6 @@ def render_sidebar():
             disabled=True,
         )
         st.caption(f"Image device: `{image_device()}`")
-        st.caption("First run may download model weights from Hugging Face.")
     return count
 
 
@@ -233,7 +232,6 @@ def main():
     """Main Streamlit app function to orchestrate the thumbnail generation workflow."""
     st.set_page_config(page_title="Local Thumbnail Generator", page_icon="🎬", layout="wide")
     st.title("🎬 Local YouTube Thumbnail Generator")
-    st.caption("Plan with Ollama, render with a local diffusion model, then add readable headline text in-app.")
 
     # Sidebar: configuration controls (read-only display of active models)
     count = render_sidebar()
