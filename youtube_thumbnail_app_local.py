@@ -97,7 +97,11 @@ def plan_thumbnails(transcript, count):
     # Invoke Ollama with a higher temperature for creative variety
     raw = ChatOllama(model=os.getenv("OLLAMA_MODEL", "gemma4:e2b"), temperature=0.8, base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")).invoke(prompt).content
 
-    return parse_ideas(raw if isinstance(raw, str) else json.dumps(raw), count)
+    if isinstance(raw, str):
+        raw_text = raw
+    else:
+        raw_text = json.dumps(raw)
+    return parse_ideas(raw_text, count)
 
 
 ######################### Headline Overlay #####################################
@@ -225,6 +229,7 @@ def render_sidebar():
             disabled=True,
         )
         st.caption(f"Image device: `{image_device()}`")
+        st.caption("First run may download model weights from Hugging Face.")
     return count
 
 
@@ -232,6 +237,7 @@ def main():
     """Main Streamlit app function to orchestrate the thumbnail generation workflow."""
     st.set_page_config(page_title="Local Thumbnail Generator", page_icon="🎬", layout="wide")
     st.title("🎬 Local YouTube Thumbnail Generator")
+    st.caption("Plan with Ollama, render with a local diffusion model, then add readable headline text in-app.")
 
     # Sidebar: configuration controls (read-only display of active models)
     count = render_sidebar()
