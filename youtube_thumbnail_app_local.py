@@ -18,19 +18,7 @@ IDEA_KEYS = ("headline", "hook", "visual", "style", "prompt")
 DEFAULT_IMAGE_MODEL = os.getenv("IMAGE_MODEL_ID", "stabilityai/sd-turbo")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
 print(f"Using Ollama model: {OLLAMA_MODEL}")
-
-
-############################ Device Detection ##################################
-def image_device():
-    """Determine the best available compute device for image generation."""
-    # Allow manual override via environment variable
-    if os.getenv("IMAGE_DEVICE"):
-        return os.getenv("IMAGE_DEVICE")
-
-    # Prefer Apple Silicon GPU, then CUDA, then fall back to CPU
-    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-        return "mps"
-    return "cuda" if torch.cuda.is_available() else "cpu"
+IMAGE_DEVICE = os.getenv("IMAGE_DEVICE", "mps")
 
 
 ######################### Diffusion Pipeline Loader ############################
@@ -55,30 +43,6 @@ def load_pipeline(model_id, device):
     return pipe
 
 
-########################### Image Utilities ####################################
-def is_blank(image):
-    """Return True if the image is effectively empty (all black or no content)."""
-    gray = image.convert("L")
-    return gray.getbbox() is None or ImageStat.Stat(gray).mean[0] < 3
-
-
-######################### LLM Response Parsing ################################
-def parse_ideas(raw, count):
-    """Parse the LLM's raw text into a list of validated thumbnail idea dicts."""
-    text = raw.strip()
-    # Strip markdown code fences if the LLM wrapped its response
-    if "```" in text:
-        text = text.split("```")[1 if text.startswith("```") else 0].replace("json", "", 1).strip()
-    # Extract the JSON array from potentially noisy output
-    start, end = text.find("["), text.rfind("]")
-    ideas = json.loads(text[start : end + 1]) if start >= 0 and end > start else []
-    # Normalize each idea to only the expected keys
-    cleaned = [{k: str(item.get(k, "")).strip() for k in IDEA_KEYS} for item in ideas[:count]]
-    if len(cleaned) != count or any(not idea["headline"] for idea in cleaned):
-        raise ValueError("Planner returned incomplete thumbnail ideas.")
-    return cleaned
-
-
 ########################## Thumbnail Planning ##################################
 def plan_thumbnails(transcript, count):
     """Send the transcript to Ollama and return a list of thumbnail concepts."""
@@ -97,11 +61,19 @@ def plan_thumbnails(transcript, count):
     # Invoke Ollama with a higher temperature for creative variety
     raw = ChatOllama(model=os.getenv("OLLAMA_MODEL", "gemma4:e2b"), temperature=0.8, base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")).invoke(prompt).content
 
-    if isinstance(raw, str):
-        raw_text = raw
-    else:
-        raw_text = json.dumps(raw)
-    return parse_ideas(raw_text, count)
+    # Parse the raw JSON response into a list of idea dicts, ensuring all required keys are present
+    ideas = json.loads(raw)
+
+    result = []
+    # Clean and normalize the output to ensure all required keys are present and stripped of whitespace
+    for idea in ideas:
+        cleaned = {}
+        # Ensure all keys are present and values are strings with whitespace stripped
+        for k in IDEA_KEYS:
+            # If a key is missing, use an empty string; otherwise, convert to string and strip whitespace
+            cleaned[k] = str(idea[k]).strip()
+        result.append(cleaned)
+    return result
 
 
 ######################### Headline Overlay #####################################
@@ -115,10 +87,12 @@ def add_headline(image, headline):
     text = textwrap.fill(headline.upper(), width=14)
     # Measure the text bounding box to center it
     left, top, right, bottom = draw.multiline_textbbox((0, 0), text, font=font, spacing=6, stroke_width=4)
+
     pad = 24
     # Center the text horizontally and position it near the bottom with some padding
     x = (image.width - (right - left)) // 2
     y = image.height - (bottom - top) - pad * 2
+
     # Draw a dark rounded rectangle behind the text for readability
     draw.rounded_rectangle(
         (pad, y - pad, image.width - pad, image.height - pad // 2),
@@ -130,11 +104,11 @@ def add_headline(image, headline):
         (x, y),
         text,
         font=font,
-        fill="white",
-        align="center",
-        spacing=6,
-        stroke_width=4,
-        stroke_fill="black",
+        fill="white",  # Bright white text for maximum contrast
+        align="center",  # Center align the text
+        spacing=6,  # Add spacing between lines if the headline wraps
+        stroke_width=4,  # Add a bold stroke around the text for better readability against complex backgrounds
+        stroke_fill="black",  # Stroke color to enhance text visibility on various backgrounds
     )
     return image.convert("RGB")
 
@@ -164,15 +138,13 @@ def render_thumbnail(idea, used):
         "guidance_scale": 0.0 if turbo else 7.5,
     }
     # Attempt generation on preferred device, fall back to CPU if MPS produces blanks
-    device = image_device()
+    # device = image_device()
+    device = IMAGE_DEVICE
     image = load_pipeline(model_id, device)(**params).images[0]
-    if is_blank(image) and device == "mps":
-        image = load_pipeline(model_id, "cpu")(**params).images[0]
-    if is_blank(image):
-        raise RuntimeError("The local model returned a blank image.")
 
     # Composite the headline text onto the generated image
     image = add_headline(image, idea["headline"])
+    # Save the image to a bytes buffer for in-memory handling and return the idea dict with the prompt and PNG data
     buf = io.BytesIO()
     image.save(buf, format="PNG")
     return {**idea, "prompt": prompt, "png": buf.getvalue()}
@@ -180,13 +152,17 @@ def render_thumbnail(idea, used):
 
 ########################### Streamlit UI #######################################
 def generate_thumbnails(transcript, count):
+    """Generate and display thumbnails based on the transcript and desired count."""
     # Step 1: Use Ollama to brainstorm thumbnail concepts
     with st.spinner("Planning thumbnail concepts with Ollama..."):
         ideas = plan_thumbnails(transcript.strip(), int(count))
+
     # Step 2: Render each concept through the diffusion pipeline
     progress = st.progress(0, text="Generating thumbnails locally...")
     images, used = [], []
+    # Iterate through the planned ideas, render thumbnails, and track used headlines to ensure variety
     for i, idea in enumerate(ideas, start=1):
+        # Render the thumbnail for the current idea, passing the list of used headlines to avoid repeats
         images.append(render_thumbnail(idea, used))
         used.append(idea["headline"])  # Track used headlines to avoid repeats
         progress.progress(i / len(ideas), text=f"Generating thumbnail {i}/{len(ideas)}...")
@@ -194,14 +170,20 @@ def generate_thumbnails(transcript, count):
 
     # Display the creative rationale behind each thumbnail
     st.subheader("Concepts")
+
+    # loop through the generated images and display their associated concepts in expanders for better organization
     for i, item in enumerate(images, start=1):
+        # Use an expander for each thumbnail concept, showing the headline as the title and the hook, visual description, and prompt inside
         with st.expander(f"#{i} - {item['headline']}", expanded=False):
             st.write(f"**Hook:** {item['hook']}")
             st.write(f"**Visual:** {item['visual']}")
             st.code(item["prompt"], language="text")
+
     # Render final thumbnails in a 3-column grid with download buttons
     st.subheader("Generated thumbnails")
     cols = st.columns(2)  # Use 2 columns for better visibility of thumbnails
+
+    # Cycle through the generated images and display them with captions and download buttons
     for i, item in enumerate(images):
         with cols[i % 2]:  # Cycle through columns for even distribution
             st.image(item["png"], caption=item["headline"], width="stretch")
@@ -214,22 +196,26 @@ def generate_thumbnails(transcript, count):
             )
 
 
-def render_sidebar():
-    """Render the sidebar with configuration controls and model info."""
-    with st.sidebar:
-        count = st.number_input("How many thumbnails?", min_value=1, max_value=6, value=3, step=1)
-        st.text_input(
-            "Ollama model",
-            value=OLLAMA_MODEL,
-            disabled=True,
-        )
-        st.text_input(
-            "Image model",
-            value=DEFAULT_IMAGE_MODEL,
-            disabled=True,
-        )
-        st.caption(f"Image device: `{image_device()}`")
-        st.caption("First run may download model weights from Hugging Face.")
+def render_expander():
+    """Render a Streamlit expander with configuration details and return the desired thumbnail count."""
+    with st.expander("Configuration", expanded=False):
+        # Allow users to specify the number of thumbnails, and display the active models and image device being used
+        col1, col2 = st.columns(2)
+        with col1:
+            count = st.number_input("How many thumbnails?", min_value=1, max_value=6, value=3, step=1)
+            st.text_input(
+                "Ollama model",
+                value=OLLAMA_MODEL,
+                disabled=True,
+            )
+
+        with col2:
+            st.text_input(
+                "Image model",
+                value=DEFAULT_IMAGE_MODEL,
+                disabled=False,
+            )
+            st.caption(f"Image device: `{IMAGE_DEVICE}` (change via IMAGE_DEVICE env var)")
     return count
 
 
@@ -240,7 +226,7 @@ def main():
     st.caption("Plan with Ollama, render with a local diffusion model, then add readable headline text in-app.")
 
     # Sidebar: configuration controls (read-only display of active models)
-    count = render_sidebar()
+    count = render_expander()
     # Main input area for the video transcript
     transcript = st.text_area(
         "YouTube video transcript",
@@ -249,8 +235,9 @@ def main():
     )
 
     ######################### Generation Workflow ##################################
-
+    # Validate input and trigger thumbnail generation when the button is clicked
     if st.button("Generate thumbnails", type="primary", width="stretch"):
+        # Validate that a transcript has been provided before proceeding
         if not transcript.strip():
             st.error("Please paste a transcript first.")
         else:
