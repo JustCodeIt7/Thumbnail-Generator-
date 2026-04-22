@@ -6,7 +6,8 @@ import streamlit as st
 from dotenv import load_dotenv
 from langchain_ollama import ChatOllama
 from PIL import ImageDraw, ImageFont, ImageStat
-
+import torch
+from diffusers import AutoPipelineForText2Image
 ############################# Constants & Config ###############################
 
 load_dotenv()
@@ -15,17 +16,16 @@ IMAGE_SIZE = (1024, 576)
 IDEA_KEYS = ("headline", "hook", "visual", "style", "prompt")
 # prompthero/openjourney stabilityai/sd-turbo
 DEFAULT_IMAGE_MODEL = os.getenv("IMAGE_MODEL_ID", "stabilityai/sd-turbo")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
+print(f"Using Ollama model: {OLLAMA_MODEL}")
 
 
 ############################ Device Detection ##################################
-
-
 def image_device():
     """Determine the best available compute device for image generation."""
     # Allow manual override via environment variable
     if os.getenv("IMAGE_DEVICE"):
         return os.getenv("IMAGE_DEVICE")
-    import torch
 
     # Prefer Apple Silicon GPU, then CUDA, then fall back to CPU
     if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
@@ -34,14 +34,9 @@ def image_device():
 
 
 ######################### Diffusion Pipeline Loader ############################
-
-
 @st.cache_resource(show_spinner=False)
 def load_pipeline(model_id, device):
     """Load and cache a text-to-image diffusion pipeline on the target device."""
-    import torch
-    from diffusers import AutoPipelineForText2Image
-
     # Use float16 for CUDA to save VRAM; float32 for CPU/MPS compatibility
     dtype = torch.float16 if device == "cuda" else torch.float32
     kwargs = {"torch_dtype": dtype, "use_safetensors": True}
@@ -61,8 +56,6 @@ def load_pipeline(model_id, device):
 
 
 ########################### Image Utilities ####################################
-
-
 def is_blank(image):
     """Return True if the image is effectively empty (all black or no content)."""
     gray = image.convert("L")
@@ -70,8 +63,6 @@ def is_blank(image):
 
 
 ######################### LLM Response Parsing ################################
-
-
 def parse_ideas(raw, count):
     """Parse the LLM's raw text into a list of validated thumbnail idea dicts."""
     text = raw.strip()
@@ -89,8 +80,6 @@ def parse_ideas(raw, count):
 
 
 ########################## Thumbnail Planning ##################################
-
-
 def plan_thumbnails(transcript, count):
     """Send the transcript to Ollama and return a list of thumbnail concepts."""
     prompt = f"""
@@ -106,44 +95,24 @@ def plan_thumbnails(transcript, count):
         {transcript[:TRANSCRIPT_LIMIT]}
     """.strip()
     # Invoke Ollama with a higher temperature for creative variety
-    raw = (
-        ChatOllama(model=os.getenv("OLLAMA_MODEL", "gemma4:e2b"), temperature=0.8, base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
-        .invoke(prompt)
-        .content
-    )
+    raw = ChatOllama(model=os.getenv("OLLAMA_MODEL", "gemma4:e2b"), temperature=0.8, base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")).invoke(prompt).content
 
     return parse_ideas(raw if isinstance(raw, str) else json.dumps(raw), count)
 
 
-############################ Font Loading ######################################
-
-
-def load_font(size):
-    """Load a bold system font, falling back through common paths to the default."""
-    for path in [
-        os.getenv("FONT_PATH"),
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Impact.ttf",
-        "/Library/Fonts/Arial Bold.ttf",
-    ]:
-        if path and os.path.exists(path):
-            return ImageFont.truetype(path, size=size)
-    return ImageFont.load_default()
-
-
 ######################### Headline Overlay #####################################
-
-
 def add_headline(image, headline):
     """Overlay a bold, centered headline with a semi-transparent backdrop."""
     image = image.convert("RGBA")
     draw = ImageDraw.Draw(image)
-    # Scale font size relative to image width
-    font = load_font(max(42, image.width // 13))
+    # Use a large, clear font for the headline; adjust size based on image width
+    font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", size=image.width // 12)
+    # Wrap the headline text to multiple lines if it's too long
     text = textwrap.fill(headline.upper(), width=14)
     # Measure the text bounding box to center it
     left, top, right, bottom = draw.multiline_textbbox((0, 0), text, font=font, spacing=6, stroke_width=4)
     pad = 24
+    # Center the text horizontally and position it near the bottom with some padding
     x = (image.width - (right - left)) // 2
     y = image.height - (bottom - top) - pad * 2
     # Draw a dark rounded rectangle behind the text for readability
@@ -167,8 +136,6 @@ def add_headline(image, headline):
 
 
 ######################### Thumbnail Rendering ##################################
-
-
 def render_thumbnail(idea, used):
     """Generate a thumbnail image from an idea dict using the local diffusion model."""
     model_id = DEFAULT_IMAGE_MODEL
@@ -193,15 +160,13 @@ def render_thumbnail(idea, used):
         "guidance_scale": 0.0 if turbo else 7.5,
     }
     # Attempt generation on preferred device, fall back to CPU if MPS produces blanks
-    try:
-        device = image_device()
-        image = load_pipeline(model_id, device)(**params).images[0]
-        if is_blank(image) and device == "mps":
-            image = load_pipeline(model_id, "cpu")(**params).images[0]
-        if is_blank(image):
-            raise RuntimeError("The local model returned a blank image.")
-    except Exception as e:
-        raise RuntimeError("Local image generation failed. Check diffusers installs, model availability, and device memory.") from e
+    device = image_device()
+    image = load_pipeline(model_id, device)(**params).images[0]
+    if is_blank(image) and device == "mps":
+        image = load_pipeline(model_id, "cpu")(**params).images[0]
+    if is_blank(image):
+        raise RuntimeError("The local model returned a blank image.")
+
     # Composite the headline text onto the generated image
     image = add_headline(image, idea["headline"])
     buf = io.BytesIO()
@@ -226,7 +191,7 @@ def generate_thumbnails(transcript, count):
     # Display the creative rationale behind each thumbnail
     st.subheader("Concepts")
     for i, item in enumerate(images, start=1):
-        with st.expander(f"#{i} - {item['headline']}", expanded=True):
+        with st.expander(f"#{i} - {item['headline']}", expanded=False):
             st.write(f"**Hook:** {item['hook']}")
             st.write(f"**Visual:** {item['visual']}")
             st.code(item["prompt"], language="text")
@@ -251,7 +216,7 @@ def render_sidebar():
         count = st.number_input("How many thumbnails?", min_value=1, max_value=6, value=3, step=1)
         st.text_input(
             "Ollama model",
-            value=os.getenv("OLLAMA_MODEL", "llama3.2:latest"),
+            value=OLLAMA_MODEL,
             disabled=True,
         )
         st.text_input(
